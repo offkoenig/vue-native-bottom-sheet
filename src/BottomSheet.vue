@@ -193,116 +193,6 @@ function releaseThemeColor(claim: ThemeColorClaim) {
   writeThemeColor()
 }
 
-/**
- * The `[data-vbs-background]` element is page-wide as well, and two sheets
- * scaling it each on their own corrupted it: the second one measured the
- * already-scaled element for its clip and origin, saved the first one's
- * transform as "original", and whichever closed first un-scaled the page
- * from under the other. Now the element is set up once, by the first claim,
- * and shows the most-open claim's progress — an inner sheet rising over a
- * fully open outer one keeps the page scaled instead of resetting it, and
- * the page's own styles come back only with the last claim.
- */
-const SCALE_BACKGROUND_WIDTH_INSET = 26 // px "shrink" of the background at full openness — matches iOS's own card-stack proportions
-const SCALE_BACKGROUND_RADIUS = 8 // px corner radius at full openness
-const SCALE_BACKGROUND_TOP_GAP = 14 // px the background peeks down by at full openness
-
-interface ScaleBackgroundClaim {
-  /** 0..1, the claiming sheet's current dim progress. */
-  progress: number
-  /** The claiming sheet's viewport width, which the scale factor is computed from. */
-  width: number
-  /** Painted behind the scaled background while this claim drives it. */
-  color: string
-}
-
-interface ScaleBackgroundState {
-  el: HTMLElement
-  saved: { transform: string; clipPath: string; transformOrigin: string; willChange: string }
-  savedBodyBackground: string
-  clip: string
-  /** The body background currently written, or null while not engaged — so the clip and body background are only written on an actual change, not on every frame. */
-  appliedColor: string | null
-}
-
-let scaleBackgroundState: ScaleBackgroundState | null = null
-const scaleBackgroundClaims: ScaleBackgroundClaim[] = []
-
-/** Returns false (and claims nothing) when the page has no `[data-vbs-background]` element. */
-function claimScaleBackground(claim: ScaleBackgroundClaim, viewportHeight: number): boolean {
-  if (!scaleBackgroundState) {
-    const el = document.querySelector<HTMLElement>('[data-vbs-background]')
-    if (!el) return false
-    const saved = {
-      transform: el.style.transform,
-      clipPath: el.style.clipPath,
-      transformOrigin: el.style.transformOrigin,
-      willChange: el.style.willChange,
-    }
-    // The scroll lock has already pinned the page, so this rect stays valid
-    // for as long as any claim is held. The element usually extends well
-    // past the screen: the origin and clip have to follow the part that's
-    // in view, or scaling a scrolled page drags it upward by scrollY·(1 − scale).
-    const rect = el.getBoundingClientRect()
-    const visibleTop = Math.max(-rect.top, 0)
-    const hiddenBelow = Math.max(rect.bottom - viewportHeight, 0)
-    el.style.transformOrigin = `50% ${visibleTop}px`
-    el.style.willChange = 'transform'
-    scaleBackgroundState = {
-      el,
-      saved,
-      savedBodyBackground: document.body.style.background,
-      clip: `inset(${visibleTop}px 0 ${hiddenBelow}px 0 round ${SCALE_BACKGROUND_RADIUS}px)`,
-      appliedColor: null,
-    }
-  }
-  scaleBackgroundClaims.push(claim)
-  return true
-}
-
-/** Writes the most-open claim's state to the element — called from a claiming sheet's renderFrame(), so only `transform` changes per frame. */
-function renderScaleBackground() {
-  const state = scaleBackgroundState
-  if (!state) return
-  let driver: ScaleBackgroundClaim | null = null
-  // `>=`: on a tie the newest claim wins, and with it its color.
-  for (const claim of scaleBackgroundClaims) if (!driver || claim.progress >= driver.progress) driver = claim
-  const progress = driver?.progress ?? 0
-  const width = driver?.width ?? 0
-  const scaleTarget = width > 0 ? (width - SCALE_BACKGROUND_WIDTH_INSET) / width : 1
-  const scale = 1 - (1 - scaleTarget) * progress
-  const topGap = SCALE_BACKGROUND_TOP_GAP * progress
-  state.el.style.transform = `scale(${scale}) translate3d(0, calc(env(safe-area-inset-top, 0px) * ${progress} + ${topGap.toFixed(2)}px), 0)`
-  // Only once there's a real gap to fill (progress > 0), so a "peek"
-  // position (dim progress still 0) never touches these at all.
-  const color = driver && progress > 0.001 ? driver.color : null
-  if (color !== state.appliedColor) {
-    if ((color === null) !== (state.appliedColor === null)) {
-      state.el.style.clipPath = color === null ? state.saved.clipPath : state.clip
-    }
-    state.appliedColor = color
-    document.body.style.background = color ?? state.savedBodyBackground
-  }
-}
-
-function releaseScaleBackground(claim: ScaleBackgroundClaim) {
-  const index = scaleBackgroundClaims.indexOf(claim)
-  if (index === -1) return
-  scaleBackgroundClaims.splice(index, 1)
-  const state = scaleBackgroundState
-  if (!state) return
-  if (scaleBackgroundClaims.length > 0) {
-    renderScaleBackground()
-    return
-  }
-  scaleBackgroundState = null
-  state.el.style.transform = state.saved.transform
-  state.el.style.clipPath = state.saved.clipPath
-  state.el.style.transformOrigin = state.saved.transformOrigin
-  state.el.style.willChange = state.saved.willChange
-  document.body.style.background = state.savedBodyBackground
-}
-
 /** What one sheet instance lets the others see of it. */
 interface SheetEntry {
   /** The panel's z-index while it's in the DOM (open or closing), null otherwise. */
@@ -444,8 +334,6 @@ const props = withDefaults(defineProps<BottomSheetProps>(), {
   grabberOnly: false,
   autoFocus: true,
   lockBodyScroll: true,
-  scaleBackground: false,
-  scaleBackgroundColor: '#000000',
   ariaLabel: 'Panel',
   zIndex: 60,
   panelClass: undefined,
@@ -490,6 +378,8 @@ const viewportHeight = ref(0)
  * for the very input that summoned it.
  */
 const snapBaseHeight = ref(0)
+/** The home-indicator inset is behind the keyboard then, but env() keeps reporting it: a gap of empty padding right above the keys. */
+const isKeyboardUp = computed(() => snapBaseHeight.value - viewportHeight.value > 100)
 let viewportWidth = 0
 /**
  * How far the visual viewport has panned within the layout viewport.
@@ -590,15 +480,21 @@ function toIndex(value: number | undefined, length: number): number {
 function updateViewportHeight() {
   if (!isClient) return
   const vv = window.visualViewport
-  const height = vv ? vv.height : window.innerHeight
-  const width = window.innerWidth
+  // Pinch-zoomed, or zoomed in by iOS on focusing an input under 16px: the
+  // visual viewport shrinks and pans without any more or less of the screen
+  // being available. Taken at face value, the sheet would shrink to the
+  // zoomed-in area and chase the finger panning around it.
+  const scale = vv?.scale ?? 1
+  const isZoomed = Math.abs(scale - 1) > 0.01
+  const height = vv ? (isZoomed ? Math.round(vv.height * scale) : vv.height) : window.innerHeight
+  const width = isZoomed && viewportWidth > 0 ? viewportWidth : window.innerWidth
   // Focus lands before the keyboard's resize event and leaves before its
   // dismissal's, so this tells a keyboard apart from an actual viewport
   // change (a rotation, a resized window), which does move the base.
   const keepBase = isEditableFocused() && width === viewportWidth && snapBaseHeight.value > 0
   snapBaseHeight.value = keepBase ? Math.max(snapBaseHeight.value, height) : height
   viewportHeight.value = height
-  viewportOffsetTop = vv ? vv.offsetTop : 0
+  if (!isZoomed) viewportOffsetTop = vv ? vv.offsetTop : 0
   viewportWidth = width
 }
 
@@ -608,7 +504,6 @@ function updateViewportHeight() {
 
 let lastBackdropOpacity = -1
 let lastBackdropPassThrough = false
-let lastScaleProgress = -1
 
 function renderFrame() {
   syncStableMinTranslate()
@@ -650,13 +545,7 @@ function renderFrame() {
       backdrop.style.pointerEvents = passThrough ? 'none' : ''
     }
   }
-  const claim = scaleBackgroundClaim
-  if (claim && (progress !== lastScaleProgress || claim.width !== viewportWidth)) {
-    lastScaleProgress = progress
-    claim.progress = progress
-    claim.width = viewportWidth
-    renderScaleBackground()
-  }
+  renderUnderlay()
 }
 
 /* ════════════════════════════════════════════════════════════════════ *
@@ -666,6 +555,13 @@ function renderFrame() {
 function rubberBand(overshoot: number, dimension: number, constant: number): number {
   if (dimension <= 0 || overshoot <= 0) return Math.max(overshoot, 0)
   return (overshoot * dimension * constant) / (dimension + constant * overshoot)
+}
+
+/** The finger travel that shows as `offset`: rubberBand() inverted. */
+function rubberBandTravel(offset: number, dimension: number, constant: number): number {
+  // The formula approaches `dimension` without reaching it.
+  if (constant <= 0 || dimension <= 0 || offset <= 0 || offset >= dimension) return Math.max(offset, 0)
+  return (offset * dimension) / (constant * (dimension - offset))
 }
 
 /* ════════════════════════════════════════════════════════════════════ *
@@ -683,8 +579,19 @@ const SPRING_STEP = 1 / 240
 const SPRING_MAX_FRAME = 1 / 15
 /** Damping multiplier past the top-most point — a hard upward flick digs in softly instead of flying past it and baring the panel's underside. */
 const SPRING_OVERSHOOT_DAMPING = 3
-/** How far past the bottom edge the closing spring aims. A spring aimed exactly at the edge spends its last ~200ms creeping through pixels nobody can see, with the page still blocked; this way the panel leaves at speed. */
+/**
+ * How far below the bottom edge "gone" is. At the edge itself the panel's
+ * shadow still reaches back onto the screen, and on iOS the strip behind
+ * Safari's toolbar is still visible: removed there, both would blink out.
+ */
+const HIDDEN_BELOW_EDGE = 100 // px
+/** How far past that the closing spring aims. A spring aimed exactly at its end spends its last ~200ms creeping through pixels nobody can see, with the page still blocked; this way the panel leaves at speed. */
 const CLOSE_TARGET_MARGIN = 16 // px
+
+/** Where the panel enters from and leaves to. */
+function hiddenTranslate(): number {
+  return closedTranslate.value + HIDDEN_BELOW_EDGE
+}
 
 let rafId: number | null = null
 let reducedMotionQuery: MediaQueryList | null = null
@@ -755,8 +662,7 @@ function springAnimateTo(target: number, initialVelocity: number, onDone?: () =>
     }
 
     const atRest = Math.abs(springVelocity) < 6 && Math.abs(springPosition - springTarget) < 0.5
-    // The panel is out of sight the moment it reaches the bottom edge.
-    const pastClosed = !isOpen.value && springPosition >= closedTranslate.value - 0.5
+    const pastClosed = !isOpen.value && springPosition >= hiddenTranslate() - 0.5
     // A spring configuration that diverges (a stiffness/damping far outside
     // anything sensible) would otherwise never be "at rest" and keep a rAF
     // loop running forever: land on the target instead.
@@ -770,7 +676,10 @@ function springAnimateTo(target: number, initialVelocity: number, onDone?: () =>
       done?.()
       return
     }
-    translateY = springPosition
+    // Frames don't divide into whole steps (Safari also rounds its timestamps
+    // to 1ms), so one frame may run one step and the next three. Drawn as is,
+    // that's visible judder at 120Hz: carry the position over the remainder.
+    translateY = springPosition + springVelocity * accumulator
     renderFrame()
     rafId = requestAnimationFrame(step)
   }
@@ -852,46 +761,74 @@ watch(
 )
 
 /* ════════════════════════════════════════════════════════════════════ *
- *  scaleBackground — iOS-style "card stack" scale of the app behind the
- *  sheet, opt-in via the scaleBackground prop. Unlike vaul's version
- *  (a fixed-duration CSS transition triggered at commit points), the scale
- *  is driven by the same live translateY the sheet and backdrop already
- *  use, applied imperatively from renderFrame() since the target element
- *  lives outside this component's own template (it's addressed via a
- *  data-attribute selector, not a ref).
- *
- *  Only `transform` animates. The rounded corners are a `clip-path` set
- *  once when the scale engages: animating border-radius would repaint the
- *  consumer's entire app on every frame, and `overflow: hidden` would both
- *  reflow it and, on a page taller than the screen, round corners nobody
- *  can see — the clip is cut to the part that's actually in view.
+ *  Underlay — the strip under iOS Safari's bottom toolbar
  * ════════════════════════════════════════════════════════════════════ */
 
-/** This instance's claim on the page-wide background scale (see claimScaleBackground), held from open until the close animation ends. */
-let scaleBackgroundClaim: ScaleBackgroundClaim | null = null
+/**
+ * iOS Safari 26 draws the page behind its floating toolbar, but clips every
+ * `position: fixed` box at the toolbar's top edge, however far down it
+ * extends. The panel's own 50vh of padding is cut off there, and so is the
+ * whole page while the scroll lock has <body> fixed: what's left under the
+ * sheet is a bare band of page background.
+ *
+ * Only ordinary document content gets painted in that band. So this strip is
+ * `position: absolute` and a child of <html>, not of the fixed <body>. It
+ * starts exactly where the visible area ends, which means it never covers
+ * anything, and follows the panel's top edge once that drops below the screen.
+ *
+ * iOS only (all browsers there are WebKit): elsewhere fixed boxes do paint
+ * down there, and the panel's padding is enough. And only under the scroll
+ * lock, without which the strip would scroll along with the page.
+ */
+const UNDERLAY_HEIGHT = 200 // px, more than toolbar + home indicator
+let underlay: HTMLElement | null = null
+let lastUnderlayOffset = -1
 
-function applyScaleBackground() {
-  if (!isClient || !props.scaleBackground || scaleBackgroundClaim) return
-  const claim: ScaleBackgroundClaim = { progress: 0, width: viewportWidth, color: props.scaleBackgroundColor }
-  if (!claimScaleBackground(claim, viewportHeight.value)) return
-  scaleBackgroundClaim = claim
-  lastScaleProgress = -1
+function isIOS(): boolean {
+  return typeof CSS !== 'undefined' && !!CSS.supports?.('-webkit-touch-callout', 'none')
 }
 
-function restoreScaleBackground() {
-  if (!isClient || !scaleBackgroundClaim) return
-  releaseScaleBackground(scaleBackgroundClaim)
-  scaleBackgroundClaim = null
+/** Creates the strip on first use, and matches it to the panel's current box and color. Reads layout: for geometry and theme changes, never per frame. */
+function syncUnderlay() {
+  const sheet = sheetRef.value
+  if (!sheet || !holdsBodyLock || !isIOS()) return
+  if (!underlay) {
+    underlay = document.createElement('div')
+    underlay.className = 'vbs-underlay'
+    underlay.setAttribute('aria-hidden', 'true')
+    underlay.style.cssText = `position:absolute;height:${UNDERLAY_HEIGHT}px;pointer-events:none;will-change:transform;`
+    document.documentElement.appendChild(underlay)
+    lastUnderlayOffset = -1
+  }
+  // The strip makes the document that much taller, and iOS scrolls whatever it
+  // can to bring a focused input above the keyboard. The keyboard covers the
+  // toolbar anyway, so for that long there's nothing to fill.
+  const forKeyboard = isKeyboardUp.value || isEditableFocused()
+  underlay.style.display = forKeyboard ? 'none' : ''
+  if (forKeyboard) return
+  const sheetStyles = getComputedStyle(sheet)
+  const edge = footerRef.value ? getComputedStyle(footerRef.value) : sheetStyles
+  underlay.style.background = sheetStyles.getPropertyValue('--vbs-underlay-bg').trim() || edge.backgroundColor
+  underlay.style.top = `${window.scrollY + viewportOffsetTop + viewportHeight.value}px`
+  underlay.style.left = `${sheet.offsetLeft}px`
+  underlay.style.width = `${sheet.offsetWidth}px`
+  renderUnderlay()
 }
 
-watch(
-  () => props.scaleBackgroundColor,
-  (color) => {
-    if (!scaleBackgroundClaim) return
-    scaleBackgroundClaim.color = color
-    renderScaleBackground()
-  },
-)
+function renderUnderlay() {
+  if (!underlay) return
+  const offset = Math.max(translateY - viewportHeight.value, 0)
+  if (offset === lastUnderlayOffset) return
+  lastUnderlayOffset = offset
+  underlay.style.transform = `translate3d(0, ${offset}px, 0)`
+}
+
+function removeUnderlay() {
+  underlay?.remove()
+  underlay = null
+}
+
+watch([() => props.panelClass, () => props.panelStyle, footerRef], syncUnderlay, { flush: 'post', deep: true })
 
 /**
  * A lagged copy of minTranslate: tracks it normally, except it withholds a
@@ -899,7 +836,7 @@ watch(
  * up to at least that point. minTranslate updates the instant a 'content'
  * snap point's measured height changes, but translateY only follows it
  * gradually via the spring — using minTranslate directly in computeOpenProgress
- * below would make it (and backdrop/scaleBackground, which read off it)
+ * below would make it (and the backdrop, which reads off it)
  * visibly dip for a frame every time content grows while resting on that
  * point, since the "open" boundary jumps ahead of the position it's
  * measured against. Shrinking the target doesn't have this problem (the
@@ -914,7 +851,7 @@ function syncStableMinTranslate() {
   }
 }
 
-/** 0 (closed) .. 1 (resting on the top-most snap point) — the "no fadeFromIndex" baseline both the backdrop and the background scale fall back to. */
+/** 0 (closed) .. 1 (resting on the top-most snap point) — the backdrop's "no fadeFromIndex" baseline. */
 function computeOpenProgress(): number {
   const open = stableMinTranslate
   const closed = closedTranslate.value
@@ -923,8 +860,7 @@ function computeOpenProgress(): number {
 }
 
 /**
- * 0..1, shared by the backdrop and the background scale so they stay in
- * lockstep. Without fadeFromIndex it's just computeOpenProgress(); with it,
+ * 0..1, how far the backdrop is faded in. Without fadeFromIndex it's just computeOpenProgress(); with it,
  * ramps from 0 at the snap point just *before* fadeFromIndex (or fully
  * closed, if fadeFromIndex is 0) up to 1 exactly at fadeFromIndex itself,
  * and stays 1 for anything more open than that — resting ON fadeFromIndex
@@ -995,7 +931,7 @@ watch([usesContentFit, footerRef], () => {
 function syncToSnapPoints() {
   if (!isInDom.value || isDragging || isOpeningPending) return
   if (!isOpen.value) {
-    if (rafId !== null) springTarget = closedTranslate.value + CLOSE_TARGET_MARGIN
+    if (rafId !== null) springTarget = hiddenTranslate() + CLOSE_TARGET_MARGIN
     return
   }
   const lastIndex = snapTranslates.value.length - 1
@@ -1044,11 +980,14 @@ let revealTarget: HTMLElement | null = null
 
 function onPanelFocusIn(e: FocusEvent) {
   revealTarget = restoringFocus ? null : (e.target as HTMLElement)
+  syncUnderlay()
   revealFocusedInContent()
 }
 
 function onPanelFocusOut(e: FocusEvent) {
   if (e.target === revealTarget) revealTarget = null
+  // Focus is still on its way to the next element, if there is one.
+  setTimeout(syncUnderlay, 0)
 }
 const hasSingleSnapPoint = computed(() => snapTranslates.value.length === 1)
 
@@ -1169,6 +1108,8 @@ function attachOpenListeners() {
   } else {
     window.addEventListener('resize', onViewportResize)
   }
+  // The strip is in the document: whatever scrolls that would carry it along.
+  window.addEventListener('scroll', syncUnderlay)
   document.addEventListener('keydown', onDocumentKeydown)
 }
 
@@ -1181,6 +1122,7 @@ function detachOpenListeners() {
   } else {
     window.removeEventListener('resize', onViewportResize)
   }
+  window.removeEventListener('scroll', syncUnderlay)
   document.removeEventListener('keydown', onDocumentKeydown)
 }
 
@@ -1208,7 +1150,7 @@ function openSheet() {
   isOpeningPending = true
   if (!wasAlreadyInDom) {
     updateViewportHeight()
-    translateY = closedTranslate.value
+    translateY = hiddenTranslate()
     stableMinTranslate = minTranslate.value
     lastBackdropOpacity = -1
     lastBackdropPassThrough = false
@@ -1216,7 +1158,6 @@ function openSheet() {
   isInDom.value = true
   lockScroll()
   applyThemeColor()
-  applyScaleBackground()
   const token = ++openToken
   nextTick(() => {
     if (token !== openToken) return
@@ -1233,6 +1174,7 @@ function openSheet() {
     // Sized now rather than at rest, so opening doesn't end in a reflow.
     contentSpacerHeight.value = snapTranslates.value[currentSnapIndex.value]
     primeKeyboard()
+    syncUnderlay()
     isOpeningPending = false
     // A velocity carried over from an interrupted close keeps a reversal
     // continuous instead of stopping dead first.
@@ -1282,9 +1224,9 @@ function finishClose() {
   isInDom.value = false
   // The sheets underneath take back the dimming this one's backdrop held.
   renderBackdrops()
+  removeUnderlay()
   unlockScroll()
   restoreThemeColor()
-  restoreScaleBackground()
   teardownContentResizeObserver()
   detachOpenListeners()
   releaseKeyboardProxy()
@@ -1346,7 +1288,7 @@ watch(isOpen, (open) => {
   isOpenedPending = false
   releaseKeyboardProxy()
   abortGesture()
-  springAnimateTo(closedTranslate.value + CLOSE_TARGET_MARGIN, lastVelocity, finishClose)
+  springAnimateTo(hiddenTranslate() + CLOSE_TARGET_MARGIN, lastVelocity, finishClose)
   lastVelocity = 0
 })
 
@@ -1481,7 +1423,7 @@ function getVelocity(releaseTime: number): number {
 function beginDrag(y: number, t: number) {
   cancelSpringAnimation()
   dragPhase = 'dragging'
-  startTranslate = translateY
+  startTranslate = unresistedTranslate()
   samples = []
   pushSample(y, t)
   setDragging(true)
@@ -1549,6 +1491,26 @@ function cancelPending() {
   activeInputId = null
 }
 
+/** Past which point a sheet that can't be dismissed resists being pulled down; Infinity if it can. */
+function dragFloor(): number {
+  return props.dismissible ? Infinity : (snapTranslates.value[0] ?? closedTranslate.value)
+}
+
+/**
+ * translateY as if nothing resisted, i.e. computeDragTranslate() backwards. A
+ * sheet caught while it's still springing back from an overshoot is already
+ * displaced by the rubber band: applying the resistance to that offset a
+ * second time made it jump out from under the finger.
+ */
+function unresistedTranslate(): number {
+  const resistance = props.rubberBandResistance
+  const top = minTranslate.value
+  const floor = dragFloor()
+  if (translateY < top) return top - rubberBandTravel(top - translateY, viewportHeight.value, resistance)
+  if (translateY > floor) return floor + rubberBandTravel(translateY - floor, viewportHeight.value, resistance)
+  return translateY
+}
+
 function computeDragTranslate(clientY: number): number {
   const next = startTranslate + (clientY - startY)
   const resistance = props.rubberBandResistance
@@ -1557,8 +1519,8 @@ function computeDragTranslate(clientY: number): number {
   }
   // A sheet that can't be dismissed resists being pulled below its lowest
   // point the same way it resists being pulled above its highest.
-  const floor = snapTranslates.value[0] ?? closedTranslate.value
-  if (!props.dismissible && next > floor) {
+  const floor = dragFloor()
+  if (next > floor) {
     return floor + rubberBand(next - floor, viewportHeight.value, resistance)
   }
   return Math.min(next, closedTranslate.value)
@@ -1650,7 +1612,12 @@ function onTouchStart(e: TouchEvent) {
 function onTouchMove(e: TouchEvent) {
   if (dragPhase === 'idle') return
   const touch = findActiveTouch(e.changedTouches)
-  if (!touch) return
+  if (!touch) {
+    // Another finger moving during a drag: left to the browser, it would
+    // start a scroll or a pinch, which cancels the drag.
+    if (dragPhase === 'dragging' && activeIsTouch && e.cancelable) e.preventDefault()
+    return
+  }
   if (dragPhase === 'pending' && (e.touches.length > 1 || !e.cancelable)) {
     // A pinch, or a scroll the browser has already committed to.
     cancelPending()
@@ -1662,7 +1629,9 @@ function onTouchMove(e: TouchEvent) {
 
 function onTouchEnd(e: TouchEvent) {
   if (dragPhase === 'idle' || !findActiveTouch(e.changedTouches)) return
-  gestureEnd(e.timeStamp)
+  // Cancelled (a system gesture, an incoming call) isn't released: whatever
+  // speed the finger had says nothing about where the sheet should go.
+  gestureEnd(e.type === 'touchcancel' ? Infinity : e.timeStamp)
 }
 
 /* ---- Mouse (and non-iOS stylus) input path ---- */
@@ -1924,9 +1893,11 @@ function onViewportResize() {
   // points reaches syncToSnapPoints through its watcher.
   if (usesContentFit.value && isInDom.value) measureFitContentHeight()
   if (!isInDom.value) return
-  if (isOpeningPending && rafId === null) translateY = closedTranslate.value
+  if (isOpeningPending && rafId === null) translateY = hiddenTranslate()
   // viewportOffsetTop isn't reactive: it can move without any snap point moving.
   renderFrame()
+  // The panel's own box follows on Vue's next flush.
+  nextTick(syncUnderlay)
   revealFocusedInContent()
 }
 
@@ -1989,9 +1960,9 @@ onBeforeUnmount(() => {
   // Whatever's still held, not "if currently open": a sheet unmounted during
   // its close animation (a route change right after closing, say) would
   // otherwise leave <body> locked for good.
+  removeUnderlay()
   unlockScroll()
   restoreThemeColor()
-  restoreScaleBackground()
   if (shouldRestoreFocus) restoreFocus()
   previouslyFocused = null
   revealTarget = null
@@ -2017,7 +1988,7 @@ onBeforeUnmount(() => {
       <div
         ref="sheetRef"
         class="vbs-panel"
-        :class="panelClass"
+        :class="[panelClass, { 'vbs-panel--keyboard': isKeyboardUp }]"
         :style="[panelStyle, sheetStyle]"
         role="dialog"
         aria-modal="true"
@@ -2120,7 +2091,10 @@ onBeforeUnmount(() => {
 
 .vbs-backdrop {
   position: fixed;
-  inset: 0;
+  /* Past the screen on both ends: with the keyboard up, iOS pans the visible
+     area beyond the layout viewport, and Android's toolbars slide away before
+     the layout viewport catches up. */
+  inset: -50vh 0;
   background: #000;
   /* No pointer/touch handler here calls preventDefault (only a click
      listener), so without this, a touch that starts on the backdrop and
@@ -2136,6 +2110,7 @@ onBeforeUnmount(() => {
 }
 
 .vbs-panel {
+  --vbs-safe-bottom: env(safe-area-inset-bottom, 0px);
   position: fixed;
   /* Anchored by the top edge, not the bottom — see viewportOffsetTop. */
   top: 0;
@@ -2162,6 +2137,10 @@ onBeforeUnmount(() => {
   will-change: transform;
   /* Whatever the slots do inside can't invalidate layout or paint outside. */
   contain: layout style paint;
+}
+
+.vbs-panel--keyboard {
+  --vbs-safe-bottom: 0px;
 }
 
 .vbs-panel:focus {
@@ -2221,18 +2200,31 @@ onBeforeUnmount(() => {
 
 /* The footer's padding handles this when there is one. */
 .vbs-content-inner--no-footer {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--vbs-safe-bottom);
 }
 
 .vbs-footer {
+  position: relative;
   flex-shrink: 0;
   border-top: 1px solid var(--vbs-border-color);
   background: var(--vbs-bg);
   padding-left: 1.25rem;
   padding-right: 1.25rem;
   padding-top: 0.75rem;
-  padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.875rem, var(--vbs-safe-bottom));
   touch-action: pan-x;
   will-change: transform;
+}
+
+/* Continues a restyled footer's own color below the screen edge, where a
+   collapsing toolbar or a closing keyboard bares the panel's padding. */
+.vbs-footer::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 50vh;
+  background-color: inherit;
 }
 </style>

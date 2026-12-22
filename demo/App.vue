@@ -34,9 +34,8 @@ function removeFitItem() {
   if (fitItems.value.length > 1) fitItems.value.pop()
 }
 
-/* ---------- Peek, iOS-style (fadeFromIndex + scaleBackground + grabberOnly) ---------- */
+/* ---------- Peek, iOS-style (fadeFromIndex + grabberOnly) ---------- */
 const peekOpen = ref(false)
-const peekScaleBg = ref(true)
 const peekGrabberOnly = ref(false)
 
 /* ---------- Nested sheets ---------- */
@@ -118,7 +117,7 @@ function closeProgrammatic() {
 </script>
 
 <template>
-  <div class="page" data-vbs-background>
+  <div class="page">
     <button class="lang-toggle" type="button" @click="toggleLang">
       {{ lang === 'en' ? 'RU' : 'EN' }}
     </button>
@@ -172,10 +171,6 @@ function closeProgrammatic() {
           <article class="card">
             <h3>{{ t.peekTitle }}</h3>
             <p>{{ t.peekDesc }}</p>
-            <label class="check-row">
-              <input v-model="peekScaleBg" type="checkbox" />
-              {{ t.peekScaleBg }}
-            </label>
             <label class="check-row">
               <input v-model="peekGrabberOnly" type="checkbox" />
               {{ t.peekGrabberOnly }}
@@ -380,7 +375,6 @@ function closeProgrammatic() {
       :snap-points="[20, 90]"
       :default-snap-point="1"
       :fade-from-index="1"
-      :scale-background="peekScaleBg"
       :grabber-only="peekGrabberOnly"
       :respect-reduced-motion="false"
     >
@@ -523,11 +517,6 @@ code {
   max-width: 1040px;
   margin: 0 auto;
   padding: 72px 24px 48px;
-  /* scaleBackground swaps <body>'s background while dragging past
-     fadeFromIndex — without its own opaque background, .page's transparent
-     gaps (anywhere that isn't a .card) would let that color bleed through
-     everywhere, not just around its shrunk, rounded edges. */
-  background: var(--bg);
 }
 
 .lang-toggle {

@@ -156,9 +156,7 @@ If that's not enough, `panelClass` / `contentClass` / `backdropClass` accept any
 | `autoFocus` | `boolean \| 'input'` | `true` | Whether something receives focus once the open animation finishes. `true` focuses the panel; `'input'` instead focuses the first visible, enabled `input`/`textarea`/`select`/`[contenteditable]` inside it (falls back to the panel if there isn't one) — handy for a sheet that's mostly a form. `false` disables it entirely. |
 | `lockBodyScroll` | `boolean` | `true` | Lock `<body>` scroll while the sheet is open. |
 | `lockScrollTarget` | `string \| HTMLElement` | — | If your app's actual scrollable container isn't `<body>`/`window` (an app shell with its own `overflow-y: auto` wrapper, say), a CSS selector or element here gets its scroll locked too, alongside `<body>`. Governed by the same `lockBodyScroll` switch. |
-| `themeColor` | `string` | — | A CSS color applied to `<meta name="theme-color">` while the sheet is open (what mobile browsers, notably iOS Safari's toolbar, tint their UI chrome with) — restored to whatever it was before on close. The library can't sample the actual rendered color of arbitrary slot content, so this isn't automatic; pass the color your content actually is. |
-| `scaleBackground` | `boolean` | `false` | Scales down and rounds the corners of the visible part of your app's background while the sheet is open — the iOS "card stack" look. Requires an element elsewhere in the DOM marked `data-vbs-background` (a sibling of where `BottomSheet` teleports to, not an ancestor); a no-op without one. See [Background scale effect](#background-scale-effect). |
-| `scaleBackgroundColor` | `string` | `'#000000'` | Color painted behind the scaled-down background, filling the gap its rounded corners reveal, while `scaleBackground` is active. |
+| `themeColor` | `string` | — | A CSS color applied to `<meta name="theme-color">` while the sheet is open (what mobile browsers tint their UI chrome with; iOS Safari 26+ ignores it) — restored to whatever it was before on close. The library can't sample the actual rendered color of arbitrary slot content, so this isn't automatic; pass the color your content actually is. |
 | `ariaLabel` | `string` | `'Panel'` | `aria-label` for the dialog. |
 | `zIndex` | `number` | `60` | Base z-index (backdrop = `zIndex`, panel = `zIndex + 1`). Raised automatically while needed to stay above sheets already open — see [Nested sheets](#nested-sheets). |
 | `panelClass` | `string \| object \| array` | — | Extra classes on the panel's root element. |
@@ -180,24 +178,17 @@ Under the hood, `header` + default slot + `footer` are measured with a `ResizeOb
 
 `'content'` can be mixed with fixed percentages, e.g. `:snap-points="['content', 100]"` opens sized to content but still lets a fast upward flick take it to 100%. Pairing it with a point the content can never exceed (`100`) keeps sort order stable; mixing it with an *intermediate* fixed point (e.g. `['content', 50]`) is supported too, but if the measured content height crosses that point, the point order — and therefore what index a given snap position corresponds to — changes accordingly.
 
-### Background scale effect
+### Under the browser's bottom toolbar
 
-`scaleBackground` reproduces the iOS "card stack" look — your app's background scales down and its corners round off while the sheet is open. It needs an element to scale, marked with a `data-vbs-background` attribute, sitting *outside* the sheet's own subtree (it teleports to `<body>`, so wrap your app root, not the `<BottomSheet>` itself):
+Nothing to configure: the sheet's color continues below the visible area, so there's no gap under it when a toolbar collapses, the keyboard slides away, or the sheet is pulled past its top point.
 
-```vue
-<template>
-  <div data-vbs-background>
-    <!-- your whole app -->
-  </div>
-  <BottomSheet v-model="isOpen" scale-background>
-    …
-  </BottomSheet>
-</template>
+iOS Safari 26 needs more than that. It shows the page behind its floating toolbar, but clips `position: fixed` elements at the toolbar's edge. There, for as long as the sheet is open, a strip (`.vbs-underlay`) is added to `<html>` right below the visible area, colored like the footer (or the panel, without one). It relies on the scroll lock, so it isn't added with `lockBodyScroll` off. If the bottom of your sheet is a gradient or an image, name the color to continue it with:
+
+```css
+.vbs-panel {
+  --vbs-underlay-bg: #5b4ee5;
+}
 ```
-
-Unlike a typical implementation of this effect (a fixed-duration CSS transition fired at open/close), the scale here is driven by the exact same live `translateY` the sheet and backdrop already use, applied imperatively to that element — so it tracks drag, rubber-band, and the spring settle frame-for-frame instead of running on its own separate timing curve. Only the transform animates: the corners are a `clip-path` set once at a constant radius when the scale engages, because animating the radius would repaint your whole app on every frame. If no `data-vbs-background` element exists, this is a silent no-op.
-
-If `fadeFromIndex` is also set, the background scale shares its progress with the backdrop — it stays untouched below that snap point and only starts scaling/tinting once you cross into it, so a "peek" state doesn't visually change the background any more than it dims it.
 
 ### Nested sheets
 
@@ -214,7 +205,7 @@ Sheets can be opened on top of each other to any depth — from inside another s
 - **Only the top sheet** answers Escape and traps Tab; each Escape closes one level.
 - **Focus goes back down the chain**: closing a sheet returns focus to whatever opened it. If that was inside a sheet that has closed since, focus goes to what opened *that* one instead.
 - **A sheet nested in another's slot closes with it** (it emits `update:modelValue(false)`), the way a native sheet is dismissed with the one presenting it. A sheet declared outside the other one's slot stays open independently.
-- The body scroll lock, `themeColor` and `scaleBackground` are shared across sheets and only released when the last one using them closes, in any order.
+- The body scroll lock and `themeColor` are shared across sheets and only released when the last one using them closes, in any order.
 - **Dimming doesn't add up with depth.** As on iOS, the page stays as dim as under a single sheet, and the sheet underneath gets dimmed by the backdrop of the one above it. While the top sheet is dragged or animates, the lower backdrop fades out by exactly as much as the upper one fades in, so the page's dimming never dips or jumps. If the lower sheet's own `backdropOpacity` is the higher one, the page keeps that darker value.
 
 ## Events (Emits)
@@ -268,7 +259,7 @@ The panel is exactly as tall as the visible viewport and anchored by its top edg
 - `translateY = viewportHeight` → the panel is entirely below the bottom edge ("closed").
 - A snap point at `p`% of viewport height corresponds to `translateY = viewportHeight × (1 − p / 100)`.
 
-Since only `translateY` changes during a gesture, via `transform: translate3d(0, Ypx, 0)`, the browser never recomputes layout — only compositing. The value also bypasses Vue on the way there: a reactive `translateY` would re-run the component's render function, and every slot with it, on every frame, at a cost that grows with your content. Each frame writes straight to the panel, footer, backdrop, and scaled background instead.
+Since only `translateY` changes during a gesture, via `transform: translate3d(0, Ypx, 0)`, the browser never recomputes layout — only compositing. The value also bypasses Vue on the way there: a reactive `translateY` would re-run the component's render function, and every slot with it, on every frame, at a cost that grows with your content. Each frame writes straight to the panel, footer, and backdrop instead.
 
 With the on-screen keyboard up, percentages stay relative to the pre-keyboard height (a 55% sheet stays that tall, capped at what's visible), and the panel rides `visualViewport.offsetTop` so it stays on the visible area.
 

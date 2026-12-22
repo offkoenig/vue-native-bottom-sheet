@@ -65,8 +65,7 @@ const messages = {
 
     peekTitle: 'Peek, iOS-style',
     peekDesc:
-      'Two snap points: 20% and 90%, opens straight to 90%. `fadeFromIndex="1"` means dragging down to the 20% peek strips the backdrop entirely. `scaleBackground` shrinks and rounds the page behind it, driven by the same live translateY as the sheet.',
-    peekScaleBg: 'Scale background',
+      'Two snap points: 20% and 90%, opens straight to 90%. `fadeFromIndex="1"` means dragging down to the 20% peek strips the backdrop entirely.',
     peekGrabberOnly: 'Drag only from the grabber',
     peekOpen: 'Open peek sheet',
     peekHeader: 'Nearby',
@@ -78,7 +77,7 @@ const messages = {
     peekDirections: 'Directions',
     peekCall: 'Call',
     peekBody:
-      'This opens straight to 90%, where the backdrop and scaled background are both fully visible. Drag it down toward the 20% peek and both fade out completely — no dimmed backdrop, no scaled background. A hard flick in either direction jumps straight to the edge instead of stepping one snap at a time.',
+      'This opens straight to 90%, where the backdrop is fully visible. Drag it down toward the 20% peek and it fades out completely. A hard flick in either direction jumps straight to the edge instead of stepping one snap at a time.',
 
     inputsTitle: 'Inputs & keyboard',
     inputsDesc:
@@ -184,8 +183,7 @@ const messages = {
 
     peekTitle: 'Peek в стиле iOS',
     peekDesc:
-      'Две точки: 20% и 90%, открывается сразу на 90%. `fadeFromIndex="1"` значит, что при перетягивании вниз к 20% затемнение фона исчезает полностью. `scaleBackground` уменьшает и скругляет страницу позади — завязано на тот же живой translateY, что и сама шторка.',
-    peekScaleBg: 'Масштабировать фон',
+      'Две точки: 20% и 90%, открывается сразу на 90%. `fadeFromIndex="1"` значит, что при перетягивании вниз к 20% затемнение фона исчезает полностью.',
     peekGrabberOnly: 'Тянуть только за хваталку',
     peekOpen: 'Открыть peek-шторку',
     peekHeader: 'Рядом с вами',
@@ -197,7 +195,7 @@ const messages = {
     peekDirections: 'Маршрут',
     peekCall: 'Позвонить',
     peekBody:
-      'Открывается сразу на 90% — фон и затемнение уже полностью видны. Потяните вниз к 20% — оба эффекта полностью исчезают: ни затемнения, ни масштабирования фона. Резкий флик в любую сторону сразу прыгает в крайнюю точку, а не на один шаг.',
+      'Открывается сразу на 90% — затемнение уже полностью видно. Потяните вниз к 20% — оно полностью исчезнет. Резкий флик в любую сторону сразу прыгает в крайнюю точку, а не на один шаг.',
 
     inputsTitle: 'Поля ввода и клавиатура',
     inputsDesc:

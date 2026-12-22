@@ -90,8 +90,8 @@ export interface BottomSheetProps {
   lockScrollTarget?: string | HTMLElement
   /**
    * A CSS color to apply to `<meta name="theme-color">` while the sheet is
-   * open — this is what mobile browsers (most notably iOS Safari's
-   * toolbar) tint their UI chrome with. The library has no way to sample
+   * open — this is what mobile browsers tint their UI chrome with (iOS
+   * Safari up to 18; Safari 26+ ignores the tag). The library has no way to sample
    * the actual rendered color of arbitrary slot content (gradients,
    * images, nested elements aren't reliably reducible to one color), so
    * this isn't automatic — pass whatever color your content actually is.
@@ -100,21 +100,6 @@ export interface BottomSheetProps {
    * unless you opt in.
    */
   themeColor?: string
-  /**
-   * Scales down and rounds the corners of your app's background while the
-   * sheet is open — the "card stack" look iOS modals use. Requires an
-   * element elsewhere in the DOM (a sibling of where BottomSheet mounts,
-   * not an ancestor — it teleports to `<body>`) marked with the
-   * `data-vbs-background` attribute; that's the element that gets scaled.
-   * A no-op if no such element exists. The scale itself is driven by the
-   * same live translateY as the sheet and backdrop — not a separate CSS
-   * transition — so it tracks drag/rubber-band/spring motion exactly.
-   * Corners are clipped at a constant radius as soon as the scale engages:
-   * animating the radius would repaint your whole app on every frame.
-   */
-  scaleBackground?: boolean
-  /** Color painted behind the scaled-down background (fills the gap the rounded corners reveal) while `scaleBackground` is active. */
-  scaleBackgroundColor?: string
   /** aria-label for the dialog. */
   ariaLabel?: string
   /**

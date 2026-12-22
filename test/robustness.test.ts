@@ -408,50 +408,82 @@ describe('BottomSheet robustness', () => {
     })
   })
 
-  describe('scaleBackground with overlapping sheets', () => {
-    function background() {
-      const el = document.createElement('div')
-      el.setAttribute('data-vbs-background', '')
-      el.style.transform = 'rotate(1deg)'
-      document.body.append(el)
-      document.body.style.background = 'white'
-      return el
+  describe('underlay below the visible area (iOS)', () => {
+    const original = globalThis.CSS
+    const strips = () => document.querySelectorAll<HTMLElement>('html > .vbs-underlay')
+    function mockIOS(isIOS: boolean) {
+      vi.stubGlobal('CSS', { ...original, supports: (prop: string) => isIOS && prop === '-webkit-touch-callout' })
     }
-    const props = { scaleBackground: true, snapPoints: [100] }
-
-    it('keeps the page scaled until the last sheet closes, in either order', async () => {
-      const el = background()
-      const a = await openAndSettle({ ...props, scaleBackgroundColor: 'red' })
-      const scaled = el.style.transform
-      expect(scaled).toContain('scale(')
-      const b = await openAndSettle({ ...props, scaleBackgroundColor: 'blue' })
-      expect(el.style.transform).toBe(scaled)
-      expect(document.body.style.background).toBe('blue')
-
-      // The outer sheet closes first: the inner one still holds the scale.
-      await a.setProps({ modelValue: false })
-      await vi.waitFor(() => expect(a.emitted('closed')).toBeTruthy())
-      expect(el.style.transform).toBe(scaled)
-      expect(el.style.transformOrigin).not.toBe('')
-
-      await b.setProps({ modelValue: false })
-      await vi.waitFor(() => expect(b.emitted('closed')).toBeTruthy())
-      expect(el.style.transform).toBe('rotate(1deg)')
-      expect(el.style.transformOrigin).toBe('')
-      expect(el.style.clipPath).toBe('')
-      expect(document.body.style.background).toBe('white')
+    afterEach(() => {
+      vi.unstubAllGlobals()
     })
 
-    it('hands the background back to the outer sheet when the inner one closes', async () => {
-      const el = background()
-      await openAndSettle({ ...props, scaleBackgroundColor: 'red' })
-      const scaled = el.style.transform
-      const b = await openAndSettle({ ...props, scaleBackgroundColor: 'blue' })
-      await b.setProps({ modelValue: false })
-      await vi.waitFor(() => expect(b.emitted('closed')).toBeTruthy())
-      expect(el.style.transform).toBe(scaled)
-      expect(document.body.style.background).toBe('red')
+    it('sits outside <body>, right below the visible area, until the sheet has closed', async () => {
+      mockIOS(true)
+      const w = await openAndSettle({ panelStyle: { backgroundColor: 'rgb(1, 2, 3)' } })
+      expect(strips()).toHaveLength(1)
+      expect(strips()[0].style.top).toBe(`${window.innerHeight}px`)
+      expect(strips()[0].style.background).toContain('rgb(1, 2, 3)')
+      await w.setProps({ modelValue: false })
+      await vi.waitFor(() => expect(w.emitted('closed')).toBeTruthy())
+      expect(strips()).toHaveLength(0)
     })
+
+    it('steps aside while an input has focus', async () => {
+      mockIOS(true)
+      await openAndSettle({}, { default: () => h('input') })
+      const input = getPanel().querySelector('input')!
+      input.focus()
+      expect(strips()[0].style.display).toBe('none')
+      input.blur()
+      await vi.waitFor(() => expect(strips()[0].style.display).toBe(''))
+    })
+
+    it('goes away with a sheet unmounted while open', async () => {
+      mockIOS(true)
+      const w = await openAndSettle()
+      expect(strips()).toHaveLength(1)
+      w.unmount()
+      wrappers.splice(wrappers.indexOf(w), 1)
+      expect(strips()).toHaveLength(0)
+    })
+
+    it.each([
+      ['on other platforms', false, true],
+      ['without the scroll lock', true, false],
+    ])('is not added %s', async (_, isIOS, lockBodyScroll) => {
+      mockIOS(isIOS)
+      await openAndSettle({ lockBodyScroll })
+      expect(strips()).toHaveLength(0)
+    })
+  })
+
+  it('does not read a flick into a touch the system cancelled', async () => {
+    const w = await openAndSettle({ snapPoints: [100] })
+    fireTouch(grabber(), 'touchstart', 100, 0)
+    fireTouch(grabber(), 'touchmove', 150, 10)
+    fireTouch(grabber(), 'touchmove', 200, 20)
+    fireTouch(grabber(), 'touchcancel', 200, 21)
+    await nextTick()
+    expect(w.emitted('drag-end')![0]).toEqual([0])
+    expect(w.props('modelValue')).toBe(true)
+    expect(panelY()).toBe(0)
+  })
+
+  it('keeps its size while the page is pinch-zoomed', async () => {
+    const vv = Object.assign(new EventTarget(), { height: 800, width: 400, offsetTop: 0, scale: 1 })
+    vi.stubGlobal('visualViewport', vv)
+    try {
+      await openAndSettle({ snapPoints: [50] })
+      expect(panelY()).toBe(400)
+      Object.assign(vv, { height: 400, width: 200, offsetTop: 130, scale: 2 })
+      vv.dispatchEvent(new Event('resize'))
+      await nextTick()
+      expect(getPanel().style.height).toBe('800px')
+      expect(panelY()).toBe(400)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   describe('theme-color', () => {
