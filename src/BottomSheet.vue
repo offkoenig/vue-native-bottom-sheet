@@ -824,6 +824,11 @@ function syncUnderlay() {
   renderUnderlay()
 }
 
+function syncUnderlayAfterBlur() {
+  // Focus is still on its way to the next element, if there is one.
+  setTimeout(syncUnderlay, 0)
+}
+
 function renderUnderlay() {
   if (!underlay) return
   const offset = Math.max(translateY - viewportHeight.value, 0)
@@ -989,14 +994,11 @@ let revealTarget: HTMLElement | null = null
 
 function onPanelFocusIn(e: FocusEvent) {
   revealTarget = restoringFocus ? null : (e.target as HTMLElement)
-  syncUnderlay()
   revealFocusedInContent()
 }
 
 function onPanelFocusOut(e: FocusEvent) {
   if (e.target === revealTarget) revealTarget = null
-  // Focus is still on its way to the next element, if there is one.
-  setTimeout(syncUnderlay, 0)
 }
 const hasSingleSnapPoint = computed(() => snapTranslates.value.length === 1)
 
@@ -1119,6 +1121,10 @@ function attachOpenListeners() {
   }
   // The strip is in the document: whatever scrolls that would carry it along.
   window.addEventListener('scroll', syncUnderlay)
+  // On the document, not the panel: with sheets stacked, every strip has to
+  // step aside for a keyboard summoned from any of them.
+  document.addEventListener('focusin', syncUnderlay)
+  document.addEventListener('focusout', syncUnderlayAfterBlur)
   document.addEventListener('keydown', onDocumentKeydown)
 }
 
@@ -1132,6 +1138,8 @@ function detachOpenListeners() {
     window.removeEventListener('resize', onViewportResize)
   }
   window.removeEventListener('scroll', syncUnderlay)
+  document.removeEventListener('focusin', syncUnderlay)
+  document.removeEventListener('focusout', syncUnderlayAfterBlur)
   document.removeEventListener('keydown', onDocumentKeydown)
 }
 

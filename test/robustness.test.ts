@@ -439,6 +439,18 @@ describe('BottomSheet robustness', () => {
       await vi.waitFor(() => expect(strips()[0].style.display).toBe(''))
     })
 
+    it('steps aside in every stacked sheet for an input in the top one', async () => {
+      mockIOS(true)
+      const displays = () => Array.from(strips(), (el) => el.style.display)
+      await openAndSettle()
+      await openAndSettle({}, { default: () => h('input', { class: 'inner-input' }) })
+      const input = document.querySelector<HTMLInputElement>('.inner-input')!
+      input.focus()
+      expect(displays()).toEqual(['none', 'none'])
+      input.blur()
+      await vi.waitFor(() => expect(displays()).toEqual(['', '']))
+    })
+
     it('goes away with a sheet unmounted while open', async () => {
       mockIOS(true)
       const w = await openAndSettle()
