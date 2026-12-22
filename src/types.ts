@@ -89,6 +89,13 @@ export interface BottomSheetProps {
    */
   lockScrollTarget?: string | HTMLElement
   /**
+   * Set together with `lockBodyScroll: false` when your own code already
+   * keeps the page from scrolling while the sheet is open. Nothing gets
+   * locked by this: it only tells the sheet that the page stands still, so
+   * the strip under iOS Safari's bottom toolbar can be added all the same.
+   */
+  externalScrollLock?: boolean
+  /**
    * A CSS color to apply to `<meta name="theme-color">` while the sheet is
    * open — this is what mobile browsers tint their UI chrome with (iOS
    * Safari up to 18; Safari 26+ ignores the tag). The library has no way to sample

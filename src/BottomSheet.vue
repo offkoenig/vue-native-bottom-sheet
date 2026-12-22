@@ -334,6 +334,7 @@ const props = withDefaults(defineProps<BottomSheetProps>(), {
   grabberOnly: false,
   autoFocus: true,
   lockBodyScroll: true,
+  externalScrollLock: false,
   ariaLabel: 'Panel',
   zIndex: 60,
   panelClass: undefined,
@@ -778,7 +779,10 @@ watch(
  *
  * iOS only (all browsers there are WebKit): elsewhere fixed boxes do paint
  * down there, and the panel's padding is enough. And only under the scroll
- * lock, without which the strip would scroll along with the page.
+ * lock — ours, or the app's own (externalScrollLock) — without which the
+ * strip would scroll along with the page. Under the app's lock <body> usually
+ * stays in the flow, so the page itself is painted in that band too: hence the
+ * panel's z-index on the strip.
  */
 const UNDERLAY_HEIGHT = 200 // px, more than toolbar + home indicator
 let underlay: HTMLElement | null = null
@@ -791,7 +795,11 @@ function isIOS(): boolean {
 /** Creates the strip on first use, and matches it to the panel's current box and color. Reads layout: for geometry and theme changes, never per frame. */
 function syncUnderlay() {
   const sheet = sheetRef.value
-  if (!sheet || !holdsBodyLock || !isIOS()) return
+  if (!sheet || !isIOS()) return
+  if (!holdsBodyLock && !props.externalScrollLock) {
+    removeUnderlay()
+    return
+  }
   if (!underlay) {
     underlay = document.createElement('div')
     underlay.className = 'vbs-underlay'
@@ -809,6 +817,7 @@ function syncUnderlay() {
   const sheetStyles = getComputedStyle(sheet)
   const edge = footerRef.value ? getComputedStyle(footerRef.value) : sheetStyles
   underlay.style.background = sheetStyles.getPropertyValue('--vbs-underlay-bg').trim() || edge.backgroundColor
+  underlay.style.zIndex = String(baseZIndex.value + 1)
   underlay.style.top = `${window.scrollY + viewportOffsetTop + viewportHeight.value}px`
   underlay.style.left = `${sheet.offsetLeft}px`
   underlay.style.width = `${sheet.offsetWidth}px`
@@ -828,7 +837,7 @@ function removeUnderlay() {
   underlay = null
 }
 
-watch([() => props.panelClass, () => props.panelStyle, footerRef], syncUnderlay, { flush: 'post', deep: true })
+watch([() => props.panelClass, () => props.panelStyle, () => props.externalScrollLock, () => props.zIndex, footerRef], syncUnderlay, { flush: 'post', deep: true })
 
 /**
  * A lagged copy of minTranslate: tracks it normally, except it withholds a

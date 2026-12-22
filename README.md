@@ -156,6 +156,7 @@ If that's not enough, `panelClass` / `contentClass` / `backdropClass` accept any
 | `autoFocus` | `boolean \| 'input'` | `true` | Whether something receives focus once the open animation finishes. `true` focuses the panel; `'input'` instead focuses the first visible, enabled `input`/`textarea`/`select`/`[contenteditable]` inside it (falls back to the panel if there isn't one) — handy for a sheet that's mostly a form. `false` disables it entirely. |
 | `lockBodyScroll` | `boolean` | `true` | Lock `<body>` scroll while the sheet is open. |
 | `lockScrollTarget` | `string \| HTMLElement` | — | If your app's actual scrollable container isn't `<body>`/`window` (an app shell with its own `overflow-y: auto` wrapper, say), a CSS selector or element here gets its scroll locked too, alongside `<body>`. Governed by the same `lockBodyScroll` switch. |
+| `externalScrollLock` | `boolean` | `false` | Set it together with `:lock-body-scroll="false"` when your own code already keeps the page from scrolling while the sheet is open. It locks nothing by itself: it only lets the sheet fill the strip [under iOS Safari's toolbar](#under-the-browsers-bottom-toolbar), which needs a page that stands still. |
 | `themeColor` | `string` | — | A CSS color applied to `<meta name="theme-color">` while the sheet is open (what mobile browsers tint their UI chrome with; iOS Safari 26+ ignores it) — restored to whatever it was before on close. The library can't sample the actual rendered color of arbitrary slot content, so this isn't automatic; pass the color your content actually is. |
 | `ariaLabel` | `string` | `'Panel'` | `aria-label` for the dialog. |
 | `zIndex` | `number` | `60` | Base z-index (backdrop = `zIndex`, panel = `zIndex + 1`). Raised automatically while needed to stay above sheets already open — see [Nested sheets](#nested-sheets). |
@@ -182,7 +183,7 @@ Under the hood, `header` + default slot + `footer` are measured with a `ResizeOb
 
 Nothing to configure: the sheet's color continues below the visible area, so there's no gap under it when a toolbar collapses, the keyboard slides away, or the sheet is pulled past its top point.
 
-iOS Safari 26 needs more than that. It shows the page behind its floating toolbar, but clips `position: fixed` elements at the toolbar's edge. There, for as long as the sheet is open, a strip (`.vbs-underlay`) is added to `<html>` right below the visible area, colored like the footer (or the panel, without one). It relies on the scroll lock, so it isn't added with `lockBodyScroll` off. If the bottom of your sheet is a gradient or an image, name the color to continue it with:
+iOS Safari 26 needs more than that. It shows the page behind its floating toolbar, but clips `position: fixed` elements at the toolbar's edge. There, for as long as the sheet is open, a strip (`.vbs-underlay`) is added to `<html>` right below the visible area, colored like the footer (or the panel, without one). It relies on the scroll lock, so with `lockBodyScroll` off it's only added if you say the page is locked by your own code (`externalScrollLock`). If the bottom of your sheet is a gradient or an image, name the color to continue it with:
 
 ```css
 .vbs-panel {

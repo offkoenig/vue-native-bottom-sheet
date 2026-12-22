@@ -448,6 +448,21 @@ describe('BottomSheet robustness', () => {
       expect(strips()).toHaveLength(0)
     })
 
+    it("is added under the app's own scroll lock, above the page and without locking anything", async () => {
+      mockIOS(true)
+      const w = await openAndSettle({ lockBodyScroll: false, externalScrollLock: true, zIndex: 2000 })
+      expect(strips()).toHaveLength(1)
+      expect(strips()[0].style.zIndex).toBe('2001')
+      expect(document.body.style.position).not.toBe('fixed')
+      await w.setProps({ externalScrollLock: false })
+      expect(strips()).toHaveLength(0)
+      await w.setProps({ externalScrollLock: true })
+      expect(strips()).toHaveLength(1)
+      await w.setProps({ modelValue: false })
+      await vi.waitFor(() => expect(w.emitted('closed')).toBeTruthy())
+      expect(strips()).toHaveLength(0)
+    })
+
     it.each([
       ['on other platforms', false, true],
       ['without the scroll lock', true, false],
